@@ -10,10 +10,10 @@ from .genre_check import genre_from_online
 from .genres import genre_for_folder
 from .text import (SPLIT_RE, TIGHT_SPLIT_RE, artist_names, bare_title,
                    clean_artist, clean_date, clean_pair, clean_track_number,
-                   collapse, is_placeholder, jaccard, key, main_artist, norm,
+                   collapse, credit_matches, is_placeholder, jaccard, key, main_artist, norm,
                    overlap, same_text, preserve_artist_case, split_pipe_artist,
                    split_title_pair, strip_artist_affix, strip_artist_prefix,
-                   strip_noise, tokens)
+                   strip_noise, title_matches, tokens)
 
 TAG_FIELDS = ("title", "artist", "album", "genre", "date", "tracknumber")
 CORRECTIONS_PATH = Path(__file__).resolve().parent.parent / "correcciones.json"
@@ -686,12 +686,12 @@ def analyze(path, root, mb_client=None, suspect_artists=None, verify=False,
     # Si la correccion ya lo dice todo, no hay nada que preguntar a nadie.
     todo_decidido = all(fijos.get(c) for c in
                         ("artist", "title", "album", "date", "genre"))
-    if mb_client is not None and title and not note and not todo_decidido:
+    if mb_client is not None and not todo_decidido:
         # Por defecto solo se consulta para rellenar huecos. Con verify tambien
         # se comprueba lo que ya esta puesto: hay albumes visiblemente mal, como
         # "Spaceman (Original Mix)" archivado bajo "Spaceman (Carnage Festival
         # Trap Remix)", que de otro modo no se tocan nunca.
-        needs_online = verify or not album or not date
+        needs_online = verify or not album or not date or not artist or not title
         if needs_online:
             if analysis_meta is not None:
                 analysis_meta["online_attempted"] = True
@@ -706,7 +706,18 @@ def analyze(path, root, mb_client=None, suspect_artists=None, verify=False,
             }
             if search_variants is not None:
                 query_args["max_variants"] = search_variants
-            mb_match = (buscar or mb_client.lookup)(artist, title, **query_args)
+            if title and not note:
+                mb_match = (buscar or mb_client.lookup)(artist, title, **query_args)
+            fingerprint = getattr(mb_client, "fingerprint_lookup", None)
+            if fingerprint and (not mb_match
+                                or mb_match.get("confidence") not in WRITABLE):
+                por_huella = fingerprint(path, duration=duration)
+                if (por_huella
+                        and (not fijos.get("artist")
+                             or credit_matches(por_huella["artist"], fijos["artist"]))
+                        and (not fijos.get("title")
+                             or title_matches(por_huella["title"], fijos["title"]))):
+                    mb_match = por_huella
             if analysis_meta is not None and mb_match:
                 analysis_meta.update({
                     "online_match": True,
@@ -714,6 +725,13 @@ def analyze(path, root, mb_client=None, suspect_artists=None, verify=False,
                         "confidence", "revisar"),
                     "online_source": mb_match.get("source", "online"),
                 })
+
+    por_huella = bool(mb_match and mb_match.get("source") == "acoustid")
+    if por_huella:
+        artist, title = clean_pair(mb_match["artist"], mb_match["title"])
+        source, confidence = "acoustid", mb_match["confidence"]
+        album_artist = main_artist(artist)
+        note = "grabacion identificada por huella acustica"
 
     if mb_match and mb_match.get("swapped"):
         # Las fuentes solo conocian el tema con el artista y el titulo al
@@ -732,7 +750,7 @@ def analyze(path, root, mb_client=None, suspect_artists=None, verify=False,
     # aprovechaban album/fecha/genero: un tema encontrado sin artista seguia
     # anonimo (o conservaba "brasil"), y "David Guetta Bebe Rexha" nunca ganaba
     # el separador que las fuentes si conocen.
-    if mb_match:
+    if mb_match and not por_huella:
         nuevo_artista = collapse(mb_match.get("artist", ""))
         nuevo_titulo = collapse(mb_match.get("title", ""))
         mb_confianza = mb_match.get("confidence", "revisar")
@@ -775,7 +793,7 @@ def analyze(path, root, mb_client=None, suspect_artists=None, verify=False,
     # Desempate: la fuente elige entre lo que ya habia, sin inventar nada. Si lo
     # verifica el propio archivo, su album y su fecha valen como los de una
     # coincidencia exacta.
-    if mb_match and not fijos:
+    if mb_match and not fijos and not por_huella:
         elegido = _desempate(mb_match, artist_local, title_local, raw, hints,
                              path, duration, artist_suspect)
         if elegido:

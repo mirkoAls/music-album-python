@@ -16,7 +16,8 @@ from pathlib import Path
 
 import requests
 
-from .text import clean_date, credit_matches, norm, title_matches
+from .text import (clean_date, credit_matches, norm, recording_version,
+                   title_matches)
 
 SEARCH = "https://api.deezer.com/search"
 ALBUM = "https://api.deezer.com/album/%s"
@@ -35,6 +36,14 @@ DURATION_FRACTION = 0.06
 
 def duration_tolerance(duration):
     return max(DURATION_TOLERANCE, abs(duration or 0) * DURATION_FRACTION)
+
+
+def duration_seconds(milliseconds):
+    """Duracion positiva de catalogos que publican milisegundos."""
+    try:
+        return max(0.0, int(milliseconds) / 1000)
+    except (ValueError, TypeError, OverflowError):
+        return 0.0
 
 # Tipos de edicion que no interesan como album de la cancion.
 RECORD_PENALTY = {"album": 0, "ep": 1, "single": 1, "compile": 4}
@@ -178,7 +187,9 @@ class DeezerClient:
 
     @staticmethod
     def _verify(item, artist, title, duration=None):
-        if not title_matches(item.get("title") or "", title):
+        candidate = item.get("title") or ""
+        if (not title_matches(candidate, title)
+                or recording_version(candidate) != recording_version(title)):
             return False
         credit = ((item.get("artist") or {}).get("name")) or ""
         if not credit_matches(credit, artist):
@@ -211,7 +222,9 @@ class DeezerClient:
             # repite la consulta para que las diez candidatas puedan filtrarse
             # con la duracion actual (p. ej. una version sinfonica frente a un
             # cover corto del mismo titulo).
-            if duration_mismatch:
+            version_mismatch = bool(
+                cached and recording_version(cached.get("title")) != recording_version(title))
+            if duration_mismatch or version_mismatch:
                 cached = "__missing__"
             # ``portadas`` consulta con want_date=False para ahorrar una
             # peticion. Si despues ``scan`` pide los metadatos completos, esa
@@ -268,8 +281,15 @@ class DeezerClient:
             self._put(artist, title, None)
             return None
 
-        best = min(candidates, key=lambda item: (_compilation_penalty(item),
-                                                 -(item.get("rank") or 0)))
+        def preference(item):
+            seconds = float(item.get("duration") or 0)
+            return (norm(item.get("title")) != norm(title),
+                    not seconds if duration else False,
+                    _compilation_penalty(item),
+                    abs(seconds - duration) if seconds and duration else 0,
+                    -(item.get("rank") or 0))
+
+        best = min(candidates, key=preference)
         album = best.get("album") or {}
 
         date, record_type, genres, details_checked = "", "", [], False

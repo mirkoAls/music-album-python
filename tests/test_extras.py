@@ -42,17 +42,17 @@ def equals(name, got, want):
     check_that(name, got == want, "obtuve %r, esperaba %r" % (got, want))
 
 
-print("=== nombres: se quita el ruido de video y live ===")
+print("=== nombres: se quita el ruido de video ===")
 equals("[Official Video]", clean_name("Montez - verletzte menschen [Official Video]"),
        "Montez - verletzte menschen")
-equals("(Live)", clean_name("Queen - Bohemian Rhapsody (Live)"),
-       "Queen - Bohemian Rhapsody")
-equals("(En Vivo)", clean_name("Soda Stereo - De Musica Ligera (En Vivo)"),
-       "Soda Stereo - De Musica Ligera")
 equals("acento en el ruido", clean_name("Vingadora - Metralhadora (Áudio Oficial)"),
        "Vingadora - Metralhadora")
 
 print("\n=== nombres: se conserva lo que identifica la grabacion ===")
+equals("(Live)", clean_name("Queen - Bohemian Rhapsody (Live)"),
+       "Queen - Bohemian Rhapsody (Live)")
+equals("(En Vivo)", clean_name("Soda Stereo - De Musica Ligera (En Vivo)"),
+       "Soda Stereo - De Musica Ligera (En Vivo)")
 equals("(Radio Edit)", clean_name("Eric Prydz - Call On Me (Radio Edit)"),
        "Eric Prydz - Call On Me (Radio Edit)")
 equals("(Remix)", clean_name("Aaron Smith - Dancin (KRONO Remix)"),
@@ -95,12 +95,20 @@ equals("descripcion y traduccion entre corchetes",
        strip_noise("Katjuscha [German version of Russian song][+English translation]"),
        "Katjuscha")
 
-corrections_before = pipeline.CORRECTIONS_PATH
-pipeline.CORRECTIONS_PATH = Path("correcciones.json")
-equals("correccion manual para un opening ambiguo",
-       pipeline.identity_correction(Path("Digimon - Staffel 1 - Opening.mp3")),
-       ("Frank Schindel", "Leb deinen Traum"))
-pipeline.CORRECTIONS_PATH = corrections_before
+with tempfile.TemporaryDirectory() as tmp:
+    corrections_before = pipeline.CORRECTIONS_PATH
+    pipeline.CORRECTIONS_PATH = Path(tmp) / "correcciones.json"
+    pipeline.CORRECTIONS_PATH.write_text(json.dumps({
+        "Digimon - Staffel 1 - Opening.mp3": {
+            "artist": "Frank Schindel", "title": "Leb deinen Traum",
+        },
+    }), encoding="utf-8")
+    try:
+        equals("correccion manual para un opening ambiguo",
+               pipeline.identity_correction(Path("Digimon - Staffel 1 - Opening.mp3")),
+               ("Frank Schindel", "Leb deinen Traum"))
+    finally:
+        pipeline.CORRECTIONS_PATH = corrections_before
 
 print("\n=== nombres: no se pisan entre si ===")
 with tempfile.TemporaryDirectory() as tmp:

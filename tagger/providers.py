@@ -8,9 +8,9 @@ Medido sobre 40 archivos de 8 carpetas, con las verificaciones ya afinadas:
 
 MusicBrainz es la que mas encuentra. En modo normal se para en la primera fuente
 util; en consenso Deezer y Last.fm se preguntan primero en paralelo. Si no se
-ponen de acuerdo entra MusicBrainz, y iTunes queda como ultimo desempate cuando
-ya existe alguna respuesta. Asi las esperas no se suman y un archivo desconocido
-no paga iTunes en cada variante.
+ponen de acuerdo entra MusicBrainz, e iTunes desempata o hace un ultimo intento
+con la consulta principal. Si el texto no basta, AcoustID puede identificar la
+grabacion por el audio.
 """
 
 import re
@@ -19,13 +19,14 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
+from .acoustid import AcoustIDClient
 from .covers import LADO_CAA, CoverArtClient, url_en_grande
 from .deezer import DeezerClient, duration_tolerance
 from .itunes import ItunesClient
 from .lastfm import LastfmClient, key_is_configured
 from .musicbrainz import MusicBrainzClient, contact_is_configured
 from .text import (artist_names, bare_title, collapse, credit_matches,
-                   fix_search_typos, norm, same_text, split_title_pair,
+                   fix_search_typos, norm, recording_version, same_text, split_title_pair,
                    title_search_variants, tokens)
 
 
@@ -158,6 +159,8 @@ class Providers:
 
         self.hits = {"deezer": 0, "itunes": 0, "musicbrainz": 0, "lastfm": 0}
         self.init_runtime_state()
+        if self.musicbrainz is not None:
+            self.acoustid = AcoustIDClient.configured()
 
     def init_runtime_state(self):
         """Contadores, hilos y caches de una ejecucion.
@@ -167,6 +170,8 @@ class Providers:
         ir copiando a mano cada atributo nuevo.
         """
         self.misses = 0
+        self.acoustid = None
+        self.fingerprint_hits = 0
         self.consensus = {1: 0, 2: 0, 3: 0, 4: 0}
         self.artwork_rescued = 0
         # El trabajo de varios archivos puede solaparse, pero cada servicio se
@@ -345,11 +350,11 @@ class Providers:
                 if name == "deezer":
                     match = client.lookup(art, tit, duration=duration,
                                           want_date=want_date)
-                elif name == "musicbrainz":
-                    match = client.lookup(art, tit)
+                elif name in ("musicbrainz", "itunes"):
+                    match = client.lookup(art, tit, duration=duration)
                     if match:
                         match = dict(match)
-                        match["source"] = "musicbrainz"
+                        match["source"] = name
                         match.setdefault("artwork_url", "")
                 else:
                     match = client.lookup(art, tit)
@@ -359,9 +364,31 @@ class Providers:
             self._source_result(
                 name, not match and client.errors > errors_before)
         if match:
+            if recording_version(tit) != recording_version(match.get("title")):
+                return None
             with self._health_lock:
                 self.hits[name] += 1
         return match
+
+    def fingerprint_lookup(self, path, duration=None):
+        if self.acoustid is None or self._source_paused("musicbrainz"):
+            return None
+        recording_id = self.acoustid.lookup(path)
+        if not recording_id:
+            return None
+        with self._source_locks["musicbrainz"]:
+            errors_before = self.musicbrainz.errors
+            match = self.musicbrainz.lookup_recording(recording_id)
+            self._source_result("musicbrainz",
+                                self.musicbrainz.errors > errors_before)
+        if not match:
+            return None
+        seconds = match.get("duration")
+        if duration and seconds and abs(duration - seconds) > duration_tolerance(duration):
+            return None
+        with self._health_lock:
+            self.fingerprint_hits += 1
+        return dict(match, source="acoustid", artwork_source="musicbrainz")
 
     def _ask_parallel(self, names, art, tit, duration, want_date):
         """Pregunta a varias fuentes a la vez.
@@ -382,12 +409,12 @@ class Providers:
         respuestas = [f.result() for f in futuros]
         return [m for m in respuestas if m]
 
-    @staticmethod
-    def _hay_acuerdo(matches):
-        """Hay ya dos fuentes distintas diciendo el mismo album?"""
+    def _hay_acuerdo(self, matches, artist, title, duration):
+        """Dos fuentes verificaron la pista y aportan el mismo album."""
         albumes = {}
         for match in matches:
-            if match.get("album"):
+            if match.get("album") and self._coincidencia_exacta(
+                    match, artist, title, duration):
                 albumes.setdefault(album_key(match["album"]), set()).add(
                     match.get("source", ""))
         return any(len(fuentes) >= 2 for fuentes in albumes.values())
@@ -432,6 +459,8 @@ class Providers:
         } if len((artist or "").split()) > 7 else set()
         for indice, (art, tit) in enumerate(
                 self._variantes(artist, title, hints, max_variants)):
+            if recording_version(tit) != recording_version(title):
+                continue
             # En el intento a texto libre no se manda artista, asi que la fuente
             # no lo verifica. Hay que hacerlo aqui contra el original, o
             # "Digimon - Staffel 1 - Opening" acaba con la portada de un disco
@@ -450,6 +479,9 @@ class Providers:
                 # siguiente variante limpia del titulo.
                 if (match and valido(match)
                         and (match.get("album") or match.get("artwork_url"))):
+                    if (match.get("confidence") == "revisar"
+                            and self._coincidencia_exacta(match, art, tit, duration)):
+                        return dict(match, confidence="media")
                     return match
 
         return None
@@ -476,6 +508,16 @@ class Providers:
                                  max_variants=max_variants)
             swapped = bool(found)
         if not found:
+            # Un intento por archivo, con la consulta principal. Las variantes
+            # fallidas no repiten la consulta lenta a iTunes.
+            plan = self._variantes(artist, title, hints, max_variants=1)
+            if plan:
+                art, tit = plan[0]
+                match = self._ask("itunes", art, tit, duration, want_date)
+                if (match and match.get("album")
+                        and self._coincidencia_exacta(match, artist, title, duration)):
+                    found = [match]
+        if not found:
             self.misses += 1
             return None
         return self._consensus(found, swapped, artist, title, duration)
@@ -496,6 +538,8 @@ class Providers:
         } if len((artist or "").split()) > 7 else set()
         for indice, (art, tit) in enumerate(
                 self._variantes(artist, title, hints, max_variants)):
+            if recording_version(tit) != recording_version(title):
+                continue
             def valido(m, _art=art):
                 if _art or not artist:
                     return True
@@ -514,7 +558,7 @@ class Providers:
                 primarias, art, tit, duration, want_date) if valido(m)]
 
             if ("musicbrainz" in fuentes
-                    and not self._hay_acuerdo(respuestas)):
+                    and not self._hay_acuerdo(respuestas, art, tit, duration)):
                 match = self._ask(
                     "musicbrainz", art, tit, duration, want_date)
                 if match and valido(match):
@@ -524,7 +568,7 @@ class Providers:
             # rapida encontro nada, pagar sus 3,1 s no aporta evidencia y hace
             # que carpetas grandes parezcan colgadas.
             if ("itunes" in fuentes and respuestas
-                    and not self._hay_acuerdo(respuestas)):
+                    and not self._hay_acuerdo(respuestas, art, tit, duration)):
                 match = self._ask("itunes", art, tit, duration, want_date)
                 if match and valido(match):
                     respuestas.append(match)
@@ -545,8 +589,7 @@ class Providers:
                 preparadas.append(copia)
             if not found:
                 found = preparadas
-            if (self._hay_acuerdo(preparadas)
-                    or any(m["_query_strong"] for m in preparadas)):
+            if any(m["_query_strong"] for m in preparadas):
                 found = preparadas
                 break
 
@@ -563,6 +606,8 @@ class Providers:
         titulo, artista y score exactos era perder un dato bueno.
         """
         if not title:
+            return False
+        if recording_version(match.get("title")) != recording_version(title):
             return False
         if norm(bare_title(match.get("title", ""))) != norm(bare_title(title)):
             return False
@@ -592,12 +637,14 @@ class Providers:
         for match in found:
             groups.setdefault(album_key(match["album"]), []).append(match)
 
-        # Gana el album mas votado. A igualdad de votos, el que menos huele a
-        # recopilatorio: sin esto se colaban cosas como "15 Top Trance Hits" o
-        # "The Story of Hardwell (Best Of)" por delante del disco de verdad.
-        winner = min(groups.values(),
-                     key=lambda group: (-len(group),
-                                        compilation_penalty(group[0]["album"])))
+        def verified(group):
+            return {m["source"] for m in group
+                    if m.get("_query_strong")
+                    or self._coincidencia_exacta(m, artist, title, duration)}
+
+        winner = min(groups.values(), key=lambda group: (
+            -len(verified(group)), -len(group),
+            compilation_penalty(group[0]["album"])))
         agree = len(winner)
         sources = [m["source"] for m in winner]
 
@@ -672,7 +719,7 @@ class Providers:
         if swapped:
             result["swapped"] = True
         query_strong = any(m.get("_query_strong") for m in winner)
-        if agree >= 2:
+        if len(verified(winner)) >= 2:
             result["confidence"] = "alta"
         elif (query_strong
               or self._coincidencia_exacta(result, artist, title, duration)):
@@ -861,6 +908,9 @@ class Providers:
         if self.coverart:
             lines.append("    %-12s %5d imagenes, %d errores"
                          % ("coverart", self.coverart.downloads, self.coverart.errors))
+        if self.acoustid:
+            lines.append("    %-12s %5d grabaciones por huella"
+                         % ("acoustid", self.fingerprint_hits))
         if self.artwork_rescued:
             lines.append("    %-12s %5d portadas rescatadas por nombre de album"
                          % ("por album", self.artwork_rescued))
@@ -876,6 +926,6 @@ class Providers:
     def close(self):
         self._executor.shutdown(wait=True, cancel_futures=False)
         for client in (self.deezer, self.itunes, self.musicbrainz,
-                       self.lastfm, self.coverart):
+                       self.lastfm, self.coverart, self.acoustid):
             if client is not None:
                 client.close()

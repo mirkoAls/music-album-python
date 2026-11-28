@@ -37,7 +37,7 @@ from tagger import covers as covers_mod
 from tagger.correcciones import (CAMPOS_DE_TAG,
                                  compartidas as correcciones_compartidas)
 from tagger.duplicates import find_duplicates, move_duplicates, why_keep
-from tagger.filenames import folder_hints, set_category_folders
+from tagger.filenames import folder_hints, is_unrecoverable, set_category_folders
 from tagger.genre_check import check as genre_check
 from tagger.genres import genres_by_artist
 from tagger.musicbrainz import APP_NAME, APP_VERSION, CONTACT
@@ -334,7 +334,7 @@ def run_scan(args):
     if args.online:
         client = Providers(CACHE_DIR, min_score=args.min_score)
         client.consensus_mode = args.consenso
-        if not (client.deezer or client.itunes or client.musicbrainz):
+        if not (client.deezer or client.itunes or client.musicbrainz or client.lastfm):
             print("ERROR: no hay ninguna fuente disponible.")
             return 1
 
@@ -836,20 +836,20 @@ def run_covers(args):
 
             artist, title, raw = identity_for(path, args.root, cover_suspects,
                                               known=known)
-            if not title:
-                no_match += 1
-                sin_portada.append("%s\n    sin titulo reconocible" % path)
-                processed = index
-                continue
-
             info = read_audio_info(path)
+            duration = (info or {}).get("duration") or None
             buscar = (providers.consensus_lookup if usar_consenso
                       else providers.lookup)
-            match = buscar(artist, title,
-                           duration=(info or {}).get("duration") or None,
-                           want_date=False,
-                           hints=online_artist_hints(
-                               raw, folder_hints(path, args.root)))
+            match = None
+            if title and not (is_unrecoverable(path) and not artist):
+                match = buscar(artist, title, duration=duration, want_date=False,
+                               hints=online_artist_hints(
+                                   raw, folder_hints(path, args.root)))
+            if not match or match.get("confidence") == "revisar":
+                por_huella = providers.fingerprint_lookup(path, duration=duration)
+                if por_huella and por_huella.get("album"):
+                    match = por_huella
+                    artist, title = match["artist"], match["title"]
             if not match:
                 no_match += 1
                 sin_portada.append(

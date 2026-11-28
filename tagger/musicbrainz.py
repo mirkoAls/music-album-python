@@ -8,7 +8,9 @@ from pathlib import Path
 
 import musicbrainzngs
 
-from .text import clean_date, credit_matches, norm, title_matches
+from .deezer import duration_seconds, duration_tolerance
+from .text import (clean_date, credit_matches, norm, recording_version,
+                   title_matches)
 
 APP_NAME = "MusicLibraryTagger"
 APP_VERSION = "1.0"
@@ -47,11 +49,12 @@ class Cache:
                 self.data = {}
 
     @staticmethod
-    def key(artist, title):
-        return "%s|%s" % (norm(artist), norm(title))
+    def key(artist, title, duration=None):
+        return "track|%s|%s|%s" % (norm(artist), norm(title),
+                                   round(duration) if duration else "")
 
-    def get(self, artist, title):
-        value = self.data.get(self.key(artist, title), "__missing__")
+    def get(self, artist, title, duration=None):
+        value = self.data.get(self.key(artist, title, duration), "__missing__")
         if isinstance(value, dict) and MISS in value:
             # Fallo de una version anterior de la busqueda: se reintenta.
             return "__missing__" if value[MISS] < SEARCH_VERSION else None
@@ -60,8 +63,11 @@ class Cache:
             return "__missing__"
         return value
 
-    def put(self, artist, title, value):
-        self.data[self.key(artist, title)] = value
+    def put(self, artist, title, value, duration=None):
+        self.store(self.key(artist, title, duration), value)
+
+    def store(self, key, value):
+        self.data[key] = value
         self.dirty += 1
         if self.dirty >= 25:
             self.flush()
@@ -141,6 +147,22 @@ def _pick_release(releases):
     return sorted(releases, key=lambda r: (_release_penalty(r), r.get("date") or "9999"))[0]
 
 
+def _match(recording, release, confidence):
+    release = release or {}
+    group = release.get("release-group") or {}
+    return {
+        "title": recording.get("title", ""),
+        "artist": _credit_to_name(recording.get("artist-credit")),
+        "album": release.get("title", ""),
+        "date": clean_date(release.get("date") or recording.get("first-release-date") or ""),
+        "duration": duration_seconds(recording.get("length")),
+        "recording_id": recording.get("id", ""),
+        "release_id": release.get("id", ""),
+        "release_group_id": group.get("id", ""),
+        "confidence": confidence,
+    }
+
+
 class MusicBrainzClient:
     def __init__(self, cache_path, min_score=90, review_score=78, limit=40,
                  max_retries=3):
@@ -175,7 +197,7 @@ class MusicBrainzClient:
             return False
         return credit_matches(_credit_to_name(candidate.get("artist-credit")), artist)
 
-    def lookup(self, artist, title):
+    def lookup(self, artist, title, duration=None):
         """Devuelve dict con la coincidencia, o None.
 
         confidence: "alta" si supera min_score y verifica localmente;
@@ -184,7 +206,7 @@ class MusicBrainzClient:
         if not title:
             return None
 
-        cached = self.cache.get(artist, title)
+        cached = self.cache.get(artist, title, duration)
         if cached != "__missing__":
             self.cache_hits += 1
             return cached
@@ -204,36 +226,61 @@ class MusicBrainzClient:
                 continue
             if not self._verify(candidate, artist, title):
                 continue
+            if recording_version(candidate.get("title")) != recording_version(title):
+                continue
+            seconds = duration_seconds(candidate.get("length"))
+            difference = abs(seconds - duration) if seconds and duration else None
+            if difference is not None and difference > duration_tolerance(duration):
+                continue
             release = _pick_release(candidate.get("release-list"))
-            # Primero el tipo de edicion, luego el score y por ultimo la fecha:
-            # entre dos grabaciones que son la misma cancion interesa la del
-            # album de estudio, y de ese album la edicion mas antigua.
-            # MusicBrainz trata cada actuacion en directo como una grabacion
-            # distinta, asi que hace falta un limit alto para que la de estudio
-            # llegue a estar entre las candidatas.
-            ranked.append((_release_penalty(release), -score,
+            ranked.append((norm(candidate.get("title")) != norm(title),
+                           difference is None if duration else False,
+                           _release_penalty(release), difference or 0, -score,
                            (release or {}).get("date") or "9999", candidate, release))
 
         if not ranked:
-            self.cache.put(artist, title, {MISS: SEARCH_VERSION})
+            self.cache.put(artist, title, {MISS: SEARCH_VERSION}, duration)
             return None
 
-        ranked.sort(key=lambda item: item[:3])
-        _, negative_score, _, recording, release = ranked[0]
+        _, _, _, _, negative_score, _, recording, release = min(
+            ranked, key=lambda row: row[:-2])
         score = -negative_score
-        group = (release or {}).get("release-group", {}) or {}
-        match = {
-            "title": recording.get("title", ""),
-            "artist": _credit_to_name(recording.get("artist-credit")),
-            "album": (release or {}).get("title", ""),
-            "date": clean_date((release or {}).get("date", "")),
-            "score": score,
-            "recording_id": recording.get("id", ""),
-            "release_id": (release or {}).get("id", ""),
-            "release_group_id": group.get("id", ""),
-            "confidence": "alta" if score >= self.min_score else "revisar",
-        }
-        self.cache.put(artist, title, match)
+        confidence = "alta" if score >= self.min_score else "revisar"
+        match = _match(recording, release, confidence)
+        match["score"] = score
+        self.cache.put(artist, title, match, duration)
+        return match
+
+    def lookup_recording(self, recording_id):
+        key = "recording|" + recording_id
+        if key in self.cache.data:
+            self.cache_hits += 1
+            return self.cache.data[key]
+        for attempt in range(self.max_retries):
+            try:
+                self.requests += 1
+                response = musicbrainzngs.get_recording_by_id(
+                    recording_id, includes=["artists", "releases", "release-groups"])
+                break
+            except musicbrainzngs.ResponseError as error:
+                if getattr(getattr(error, "cause", None), "code", None) == 404:
+                    return None
+                if attempt == self.max_retries - 1:
+                    self.errors += 1
+                    return None
+                time.sleep(2 ** (attempt + 1))
+            except musicbrainzngs.NetworkError:
+                if attempt == self.max_retries - 1:
+                    self.errors += 1
+                    return None
+                time.sleep(2 ** (attempt + 1))
+        else:
+            return None
+        recording = response.get("recording") or {}
+        match = _match(recording, _pick_release(recording.get("release-list")), "alta")
+        if not (match["artist"] and match["title"]):
+            return None
+        self.cache.store(key, match)
         return match
 
     def close(self):

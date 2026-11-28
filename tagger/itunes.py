@@ -13,7 +13,9 @@ from pathlib import Path
 
 import requests
 
-from .text import clean_date, credit_matches, norm, title_matches
+from .deezer import duration_seconds, duration_tolerance
+from .text import (clean_date, credit_matches, norm, recording_version,
+                   title_matches)
 
 ENDPOINT = "https://itunes.apple.com/search"
 
@@ -67,12 +69,13 @@ class ItunesClient:
                 and value[MISS] < SEARCH_VERSION)
 
     @staticmethod
-    def key(artist, title):
-        return "%s|%s" % (norm(artist), norm(title))
+    def key(artist, title, duration=None):
+        return "track|%s|%s|%s" % (norm(artist), norm(title),
+                                   round(duration) if duration else "")
 
-    def _put(self, artist, title, value):
+    def _put(self, artist, title, value, duration=None):
         stored = {MISS: SEARCH_VERSION} if value is None else value
-        self.data[self.key(artist, title)] = stored
+        self.data[self.key(artist, title, duration)] = stored
         self.dirty += 1
         if self.dirty >= 25:
             self.flush()
@@ -157,12 +160,12 @@ class ItunesClient:
             penalty += 1
         return penalty
 
-    def lookup(self, artist, title):
+    def lookup(self, artist, title, duration=None):
         """Devuelve album, fecha y URL de portada, o None."""
         if not title:
             return None
 
-        cached = self.data.get(self.key(artist, title), "__missing__")
+        cached = self.data.get(self.key(artist, title, duration), "__missing__")
         if cached != "__missing__" and not self._es_fallo_viejo(cached):
             self.cache_hits += 1
             if isinstance(cached, dict) and MISS in cached:
@@ -178,15 +181,22 @@ class ItunesClient:
         for item in payload.get("results", []):
             if not self._verify(item, artist, title):
                 continue
-            ranked.append((self._penalty(item),
+            if recording_version(item.get("trackName")) != recording_version(title):
+                continue
+            seconds = duration_seconds(item.get("trackTimeMillis"))
+            difference = abs(seconds - duration) if seconds and duration else None
+            if difference is not None and difference > duration_tolerance(duration):
+                continue
+            ranked.append((norm(item.get("trackName")) != norm(title),
+                           difference is None if duration else False,
+                           self._penalty(item), difference or 0,
                            item.get("releaseDate") or "9999", item))
 
         if not ranked:
-            self._put(artist, title, None)
+            self._put(artist, title, None, duration)
             return None
 
-        ranked.sort(key=lambda row: (row[0], row[1]))
-        best = ranked[0][2]
+        best = min(ranked, key=lambda row: row[:-1])[-1]
 
         artwork = best.get("artworkUrl100") or ""
         if artwork:
@@ -201,9 +211,10 @@ class ItunesClient:
             # iTunes trae el genero en cada resultado, sin llamada extra.
             "genres": [g for g in [best.get("primaryGenreName")] if g],
             "source": "itunes",
+            "duration": duration_seconds(best.get("trackTimeMillis")),
             "confidence": "revisar",
         }
-        self._put(artist, title, match)
+        self._put(artist, title, match, duration)
         return match
 
     def album_artwork(self, artist, album):

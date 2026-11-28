@@ -215,8 +215,6 @@ _NOISE = [
     r"offizielles\s+video", r"offizielles\s+musikvideo", r"prod\.?\s*by[^)\]]*",
     r"(?:german|deutsche?)\s+version\s+of\s+(?:a\s+)?(?:russian|english|spanish|french|italian)\s+song",
     r"\+?english\s+translation",
-    r"official\s+live\s+(?:video|performance|session)", r"live\s+(?:video|performance|session|version)",
-    r"en\s+vivo", r"en\s+directo", r"live", r"directo",
     r"text", r"premiere", r"premiera", r"estrenos?", r"audio\s+oficial\s+original",
     r"con\s+letra", r"videoclip", r"visuali[sz]er", r"audio", r"video",
     r"full\s*hd", r"high\s+quality", r"hd", r"hq", r"4k", r"8k",
@@ -735,6 +733,36 @@ def bare_title(title):
     text = BRACKETED_RE.sub(" ", title or "")
     text = re.split(r"\s+(?:feat|ft|featuring)\.?\s+", text, flags=re.IGNORECASE)[0]
     return collapse(text)
+
+
+def recording_version(title):
+    """Marca variantes de grabacion en los calificadores del titulo."""
+    qualifiers = re.findall(r"\(([^)]+)\)|\[([^\]]+)\]", title or "")
+    qualifiers = [paren or bracket for paren, bracket in qualifiers]
+    qualifiers.extend(re.split(r"\s+[-–—]\s+", title or "")[1:])
+    if not qualifiers:
+        suffix = re.search(
+            r"\b(en vivo|en directo|ao vivo|live session|live performance|"
+            r"radio edit|instrumental|acoustic|acustic[oa]|remix|karaoke|"
+            r"extended mix|a ?capp?ella)\s*$",
+            norm(title),
+        )
+        if suffix:
+            qualifiers.append(suffix.group())
+    versions = []
+    for qualifier in qualifiers:
+        label = norm(qualifier)
+        if re.search(r"\b(?:live|en vivo|(?:en )?directo|ao vivo)\b", label):
+            versions.append("live")
+        elif re.search(r"\b(?:acoustic|acustic[oa]|unplugged)\b", label):
+            versions.append("acoustic")
+        elif re.search(r"\b(?:instrumental|karaoke|a ?capp?ella)\b", label):
+            versions.append(label.replace("a cappella", "acapella")
+                                 .replace("acappella", "acapella"))
+        elif re.search(r"\b(?:remix|edit|extended|mix)\b", label) and label not in (
+                "original mix", "original edit"):
+            versions.append(label)
+    return tuple(sorted(set(versions)))
 
 
 def title_matches(candidate, query, threshold=0.5):
