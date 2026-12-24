@@ -47,6 +47,7 @@ from tagger.text import collapse, main_artist, norm as norm_texto
 from tagger.providers import Providers
 from tagger.renaming import apply_renames, plan_renames, undo
 from tagger.report import Report, setup_console
+from tagger.rutas import carpeta_del_programa
 from tagger.tags import (Backup, FIELDS, downgrade_to_v23, embed_cover,
                          id3_version, read_audio_info, read_tags, remove_cover,
                          restore, scan_library, write_tags)
@@ -54,7 +55,7 @@ from tagger.verification import MANUAL as FIJADA, VerificationLedger
 from tagger.candado import BibliotecaOcupada, Candado
 
 DEFAULT_ROOT = Path(r"D:\Musica")
-WORK_DIR = Path(__file__).resolve().parent
+WORK_DIR = carpeta_del_programa()
 LOG_DIR = WORK_DIR / "logs"
 BACKUP_DIR = WORK_DIR / "backups"
 CACHE_DIR = WORK_DIR / "cache"

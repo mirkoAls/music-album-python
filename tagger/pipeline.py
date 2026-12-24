@@ -1,13 +1,13 @@
 """Orquestacion: limpieza local -> pistas de ruta -> MusicBrainz -> escritura."""
 
 import re
-from pathlib import Path
 
 from .correcciones import CAMPOS_DE_TAG, compartidas
 from .deezer import duration_tolerance
 from .filenames import clean_stem, folder_hints, is_unrecoverable, parse_filename
 from .genre_check import genre_from_online
 from .genres import genre_for_folder
+from .rutas import carpeta_del_programa
 from .text import (SPLIT_RE, TIGHT_SPLIT_RE, artist_names, bare_title,
                    clean_artist, clean_date, clean_pair, clean_track_number,
                    collapse, credit_matches, is_placeholder, jaccard, key, main_artist, norm,
@@ -16,7 +16,7 @@ from .text import (SPLIT_RE, TIGHT_SPLIT_RE, artist_names, bare_title,
                    strip_noise, title_matches, tokens)
 
 TAG_FIELDS = ("title", "artist", "album", "genre", "date", "tracknumber")
-CORRECTIONS_PATH = Path(__file__).resolve().parent.parent / "correcciones.json"
+CORRECTIONS_PATH = carpeta_del_programa() / "correcciones.json"
 
 # Que confianzas se escriben con --apply.
 WRITABLE = {"alta", "media"}

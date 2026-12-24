@@ -18,6 +18,9 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from urllib.error import URLError
+
+from musicbrainzngs import musicbrainz as libreria_mb
 
 from .acoustid import AcoustIDClient
 from .covers import LADO_CAA, CoverArtClient, url_en_grande
@@ -94,6 +97,33 @@ MAX_VARIANTS = 10
 ARTWORK_MEMORY_ITEMS = 96
 CIRCUIT_FAILURES = 3
 CIRCUIT_SECONDS = 60
+
+# Segundos para una consulta a MusicBrainz, con los reintentos de su libreria.
+MUSICBRAINZ_LIMITE = 20
+_leer_sin_limite = libreria_mb._safe_read
+
+
+def _leer_con_limite(opener, req, body=None, **opciones):
+    """La libreria no pone limite: un servidor mudo paraba el programa entero.
+
+    El plazo es para todos los intentos juntos. Reintenta hasta ocho veces, y
+    con un 503 lento una sola busqueda pasaba de dos minutos.
+    """
+    fin = time.monotonic() + MUSICBRAINZ_LIMITE
+
+    class Abridor:
+        @staticmethod
+        def open(*args):
+            queda = fin - time.monotonic()
+            if queda <= 0:
+                raise URLError(TimeoutError("MusicBrainz no contesto en %d s"
+                                            % MUSICBRAINZ_LIMITE))
+            return opener.open(*args, timeout=queda)
+
+    return _leer_sin_limite(Abridor, req, body, **opciones)
+
+
+libreria_mb._safe_read = _leer_con_limite
 
 # Que fuentes se preguntan segun lo lejos que se este del dato original. Las
 # primeras variantes son las de verdad y merecen las cuatro fuentes; las
@@ -896,6 +926,9 @@ class Providers:
             lines.append("    %-12s %5d aciertos, %4d consultas, %4d cache, %d errores"
                          % (name, self.hits[name], client.requests,
                             client.cache_hits, client.errors))
+        if self.lastfm and self.lastfm.rechazo:
+            lines.append("    lastfm rechazo la clave (%s): solo se uso lo que ya "
+                         "estaba en la cache" % self.lastfm.rechazo)
         lines.append("    %-12s %5d" % ("sin nada", self.misses))
         if any(self.consensus.values()):
             lines.append("  Consenso:")

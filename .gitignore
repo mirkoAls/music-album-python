@@ -14,7 +14,10 @@ backups/
 logs/
 informes/
 portadas/
-scripts/
+scripts/*
+!scripts/MUSICA.spec
+!scripts/MUSICA.ico
+/MUSICA.exe
 correcciones.json
 .codebase-memory/
 /bin/
