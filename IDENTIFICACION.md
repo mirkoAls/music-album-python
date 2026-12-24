@@ -7,6 +7,11 @@ duracion. Si hay varias grabaciones con resultados cercanos, quedan sin
 identificar. Para una coincidencia clara, MusicBrainz aporta los metadatos de
 la grabacion. El album depende de las ediciones que tenga catalogadas.
 
+**Con `MUSICA.exe`** basta el boton **Fuentes**: pega ahi las dos claves de AcoustID
+y tu correo para MusicBrainz. Chromaprint ya va dentro.
+
+**Desde la consola o con `MUSICA.bat`:**
+
 1. Descarga [Chromaprint](https://acoustid.org/chromaprint) y pon `fpcalc.exe`
    en la carpeta `bin` del proyecto o en el PATH, o guarda su ruta en `FPCALC`.
 2. Configura `MUSICBRAINZ_CONTACT` con tu correo de contacto para MusicBrainz.

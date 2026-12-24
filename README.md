@@ -2,6 +2,8 @@
 
 Un programa para Windows que ordena tu música descargada de YouTube. Limpia los nombres de los MP3, corrige artista y título, completa álbum, fecha y género, y pone la portada del disco. Antes de cambiar nada guarda una copia de los datos para poder deshacerlo.
 
+**[⬇ Descargar MUSICA.exe](https://github.com/mirkoAls/music-album-python/releases/latest/download/MUSICA.exe)** · Windows 10 u 11 de 64 bits · gratis
+
 ![Elegir la carpeta](capturas/elegir-carpeta.png)
 
 ## Qué arregla
@@ -20,27 +22,9 @@ Un ejemplo real, con un archivo preparado como los que salen de un conversor de 
 
 ## Instalar
 
-Necesitas Windows 10 u 11 y [Python 3.12](https://www.python.org/downloads/), la versión con la que está probado.
-
-1. Descarga el proyecto. Si no usas Git, pulsa **Code** y luego **Download ZIP** en esta página.
-
-   ```powershell
-   git clone https://github.com/mirkoAls/music-album-python.git
-   cd music-album-python
-   ```
-
-2. Prepara el entorno. Esto instala lo que necesita dentro de la carpeta del proyecto:
-
-   ```powershell
-   python -m venv .venv
-   .venv\Scripts\pip install -r requirements.txt
-   ```
-
-3. Abre la ventana:
-
-   ```powershell
-   .venv\Scripts\python ventana.py
-   ```
+1. Descarga `MUSICA.exe` y ponlo en una carpeta propia, por ejemplo `Documentos\Music Album`. Ahí mismo guarda sus informes y las copias para deshacer. No necesitas instalar nada más.
+2. Ábrelo con doble clic. Windows puede mostrar «Windows protegió su PC», porque el programa no tiene firma digital. Pulsa **Más información** y luego **Ejecutar de todos modos**.
+3. Añade la carpeta de tu música y empieza con **Solo revisar**.
 
 ## Cómo funciona
 
@@ -58,13 +42,15 @@ Necesitas Windows 10 u 11 y [Python 3.12](https://www.python.org/downloads/), la
 
 ## De dónde salen los datos
 
-Funciona sin configurar nada, con **Deezer** e **iTunes**. Puedes sumar más fuentes con variables de entorno de Windows:
+Funciona sin configurar nada, con **Deezer** e **iTunes**. Con el botón **Fuentes** puedes sumar más. Todas son gratuitas y cada persona usa sus propias claves:
 
-| Fuente | Qué aporta | Variable |
+| Fuente | Qué aporta | Qué te pide |
 |---|---|---|
-| MusicBrainz y Cover Art Archive | Es la que más canciones encuentra, y da más portadas | `MUSICBRAINZ_CONTACT`: un correo de contacto, que ellos exigen |
-| Last.fm | Una fuente más para contrastar el álbum | `LASTFM_API_KEY` |
-| AcoustID | Reconoce la canción por su sonido cuando faltan datos | Ver [IDENTIFICACION.md](IDENTIFICACION.md) |
+| MusicBrainz y Cover Art Archive | Es la que más canciones encuentra, y da más portadas | Un correo de contacto |
+| Last.fm | Una fuente más para contrastar el álbum | Una clave de API |
+| AcoustID | Reconoce la canción por su sonido cuando faltan datos | Una clave de aplicación y otra personal ([más información](IDENTIFICACION.md)) |
+
+![Fuentes](capturas/fuentes.png)
 
 Un álbum que ya estaba puesto solo se cambia cuando las fuentes coinciden o la comprobación es muy clara. Si falta, basta con una fuente.
 
@@ -75,24 +61,38 @@ Un álbum que ya estaba puesto solo se cambia cuando las fuentes coinciden o la 
 - **Una carpeta por género ayuda.** En `Musica\rock\cancion.mp3`, el nombre `rock` se usa como género.
 - **Respeta tus portadas.** Si una canción ya tiene una portada cuadrada y de buen tamaño que no puso el programa, la conserva. Cambia las que faltan, las diminutas y las miniaturas de video.
 - **Tu música no sale de tu equipo.** Solo se envían datos de búsqueda, como artista y título. Si activas AcoustID, también la huella del audio y su duración.
+- **Tus claves se quedan en tu PC**, en `cache\fuentes.json`. Si le pasas el programa a alguien, dale solo `MUSICA.exe`, no la carpeta entera.
+- **Actualizar:** descarga el `MUSICA.exe` nuevo y reemplaza el anterior en la misma carpeta. Tus carpetas, claves y copias se conservan.
 - **Todo se guarda en la carpeta del programa:** `backups` y `logs` para deshacer, `informes` con los resultados y `cache` para no repetir consultas. No los borres si quieres poder volver atrás.
 
 ## Deshacer
 
-Se deshace en este orden, del último cambio al primero. Usa los archivos de la pasada que quieras revertir, que llevan la fecha en el nombre. Si hay varias copias de etiquetas de la misma pasada, restáuralas todas, de la más reciente a la más antigua. Cuando dos llevan la misma hora, la que termina en `-2` es la más reciente.
+Se deshace en este orden, del último cambio al primero. Abre PowerShell en la carpeta del programa y usa los archivos de la pasada que quieras revertir, que llevan la fecha en el nombre:
 
 ```powershell
 # 1. Portadas
-.venv\Scripts\python main.py deshacer logs\portadas\portadas-FECHA.json
+.\MUSICA.exe deshacer logs\portadas\portadas-FECHA.json | Out-Host
 
 # 2. Etiquetas: artista, título, álbum, fecha y género
-.venv\Scripts\python main.py restaurar backups\tags-backup-FECHA.json
+.\MUSICA.exe restaurar backups\tags-backup-FECHA.json | Out-Host
 
 # 3. Nombres de archivo
-.venv\Scripts\python main.py deshacer logs\renombrados\renombrados-FECHA.json
+.\MUSICA.exe deshacer logs\renombrados\renombrados-FECHA.json | Out-Host
 ```
 
+Si hay varias copias de etiquetas de la misma pasada, restáuralas todas, de la más reciente a la más antigua. Cuando dos llevan la misma hora, la que termina en `-2` es la más reciente.
+
 ## Para desarrolladores
+
+Con [Python 3.12](https://www.python.org/downloads/), la versión con la que está probado:
+
+```powershell
+git clone https://github.com/mirkoAls/music-album-python.git
+cd music-album-python
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python ventana.py
+```
 
 | Qué | Para qué sirve |
 |---|---|
@@ -109,7 +109,7 @@ Desde la consola, ningún comando modifica tus archivos si no añades `--apply`:
 .venv\Scripts\python main.py scan --root "D:\Musica" --carpeta rock --online --consenso
 ```
 
-**Crear `MUSICA.exe`**, que funciona en equipos sin Python. Antes pon `fpcalc.exe`, de [Chromaprint](https://acoustid.org/chromaprint), en una carpeta `bin`:
+**Crear `MUSICA.exe`.** Antes pon `fpcalc.exe`, de [Chromaprint](https://acoustid.org/chromaprint), en una carpeta `bin`:
 
 ```powershell
 .venv\Scripts\pyinstaller scripts\MUSICA.spec --noconfirm --distpath . --workpath cache\pyinstaller
@@ -122,3 +122,13 @@ Desde la consola, ningún comando modifica tus archivos si no añades `--apply`:
 .venv\Scripts\python tests\test_identificacion.py
 .venv\Scripts\python tests\test_musicbrainz.py
 ```
+
+## Licencia
+
+[GPL-3.0](LICENSE): puedes usar, copiar y modificar el programa. Si repartes una versión tuya, comparte también su código con la misma licencia.
+
+`MUSICA.exe` incluye, entre otros componentes:
+
+- [FFmpeg 7.1](https://github.com/FFmpeg/FFmpeg/tree/n7.1), GPL-3.0, compilado por [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)
+- [mutagen](https://github.com/quodlibet/mutagen), GPL-2.0 o posterior
+- [Chromaprint 1.6.2](https://github.com/acoustid/chromaprint/releases/tag/v1.6.2), LGPL-2.1
