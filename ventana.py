@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import traceback
+import webbrowser
 from concurrent.futures import Future, wait
 from pathlib import Path
 
@@ -27,10 +28,26 @@ from tagger.text import norm
 
 DATOS = carpeta_del_programa()
 AJUSTES = DATOS / "cache" / "ventana.json"
+CLAVES = DATOS / "cache" / "fuentes.json"
 ICONO = Path(__file__).resolve().parent / "scripts" / "MUSICA.ico"
 AVISO_DETENER = "MUSICA_AVISO_DETENER"
 INTENTOS = 3
 LINEAS_MAX = 4000
+
+# Variable de entorno que ya lee cada fuente, nombre, ayuda y donde se consigue.
+FUENTES = (
+    ("MUSICBRAINZ_CONTACT", "MusicBrainz",
+     "Tu correo. Lo piden para responder. Es la que más canciones encuentra.",
+     ""),
+    ("LASTFM_API_KEY", "Last.fm", "Clave de API.",
+     "https://www.last.fm/api/account/create"),
+    ("ACOUSTID_API_KEY", "AcoustID, aplicación",
+     "Reconoce la canción por su sonido cuando faltan datos.",
+     "https://acoustid.org/new-application"),
+    ("ACOUSTID_USER_KEY", "AcoustID, personal",
+     "Va junto con la de aplicación.",
+     "https://acoustid.org/api-key"),
+)
 
 BARRA = re.compile(rb"\s*\[[#-]+\]\s+(\d+)% (\d+)/(\d+) \| \S+ / ~(\S+) \| (.*)")
 PASO = re.compile(r"#\s+(\d/5\s+.+)")
@@ -336,8 +353,8 @@ class Tarea(threading.Thread):
         return "error, mira el detalle" if codigo == 1 else "codigo %d" % codigo
 
     def _lanzar(self, orden):
-        entorno = dict(os.environ, **{AVISO_DETENER: str(self._aviso),
-                                      "PYTHONUTF8": "1"})
+        entorno = dict(os.environ, **leer_claves(),
+                       **{AVISO_DETENER: str(self._aviso), "PYTHONUTF8": "1"})
         proceso = subprocess.Popen(
             orden, cwd=str(DATOS), env=entorno, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -400,6 +417,26 @@ def guardar_ajustes(carpetas):
     os.replace(temporal, AJUSTES)
 
 
+def leer_claves():
+    """Solo las que se rellenaron: una vacia taparia la del sistema."""
+    try:
+        with open(CLAVES, encoding="utf-8") as handle:
+            guardado = json.load(handle)
+        return {variable: guardado[variable].strip()
+                for variable, *_ in FUENTES
+                if (guardado.get(variable) or "").strip()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def guardar_claves(claves):
+    CLAVES.parent.mkdir(parents=True, exist_ok=True)
+    temporal = CLAVES.with_suffix(".tmp")
+    with open(temporal, "w", encoding="utf-8") as handle:
+        json.dump(claves, handle, ensure_ascii=False, indent=1)
+    os.replace(temporal, CLAVES)
+
+
 def abrir_ventana():
     import tkinter as tk
     from tkinter import filedialog, messagebox
@@ -437,7 +474,12 @@ def abrir_ventana():
                          ).grid(row=0, column=0, sticky="w")
             self.b_anadir = ctk.CTkButton(arriba, text="+ Añadir carpeta",
                                           height=34, command=self._anadir)
-            self.b_anadir.grid(row=0, column=1)
+            self.b_anadir.grid(row=0, column=2)
+            self.b_fuentes = ctk.CTkButton(
+                arriba, text="Fuentes", height=34, width=90, border_width=1,
+                fg_color="transparent", text_color=("gray10", "gray90"),
+                hover_color=("gray80", "gray28"), command=self._fuentes)
+            self.b_fuentes.grid(row=0, column=1, padx=(0, 10))
 
             self.lista = ctk.CTkScrollableFrame(self, height=150)
             self.lista.grid(row=1, column=0, sticky="ew", padx=20)
@@ -530,12 +572,70 @@ def abrir_ventana():
             self._guardar()
             self._pintar_carpetas()
 
+        # -------------------------------------------------------- fuentes
+
+        def _fuentes(self):
+            cuadro = ctk.CTkToplevel(self)
+            cuadro.title("Fuentes")
+            cuadro.resizable(False, False)
+            cuadro.transient(self)
+            cuadro.geometry("+%d+%d" % (self.winfo_rootx() + 90,
+                                        self.winfo_rooty() + 60))
+            # CustomTkinter pone su propio icono 200 ms despues de abrir.
+            cuadro.after(300, lambda: cuadro.iconbitmap(str(ICONO)))
+            ctk.CTkLabel(
+                cuadro, justify="left", anchor="w", wraplength=560,
+                text="Todas son gratuitas y opcionales: Deezer e iTunes "
+                     "funcionan sin poner nada. Lo que escribas se guarda "
+                     "solo en esta PC, en la carpeta del programa."
+                ).grid(row=0, column=0, columnspan=2, sticky="w",
+                       padx=20, pady=(18, 6))
+            guardadas, campos = leer_claves(), {}
+            for i, (variable, nombre, ayuda, pagina) in enumerate(FUENTES):
+                fila = 1 + i * 3
+                ctk.CTkLabel(cuadro, text=nombre, anchor="w",
+                             font=ctk.CTkFont(weight="bold")
+                             ).grid(row=fila, column=0, sticky="w",
+                                    padx=20, pady=(10, 0))
+                if pagina:
+                    ctk.CTkButton(
+                        cuadro, text="Conseguir clave", width=120, height=24,
+                        fg_color="transparent", text_color=GRIS,
+                        hover_color=("gray80", "gray28"),
+                        command=lambda p=pagina: webbrowser.open(p)
+                        ).grid(row=fila, column=1, sticky="e",
+                               padx=20, pady=(10, 0))
+                ctk.CTkLabel(cuadro, text=ayuda, anchor="w", text_color=GRIS
+                             ).grid(row=fila + 1, column=0, columnspan=2,
+                                    sticky="w", padx=20)
+                campo = ctk.CTkEntry(cuadro, width=560)
+                campo.insert(0, guardadas.get(variable, ""))
+                campo.grid(row=fila + 2, column=0, columnspan=2, padx=20)
+                campos[variable] = campo
+
+            def guardar():
+                claves = {v: campo.get().strip() for v, campo in campos.items()}
+                correo = claves["MUSICBRAINZ_CONTACT"]
+                if correo and "@" not in correo:
+                    messagebox.showinfo(
+                        "Fuentes", parent=cuadro,
+                        message="Para MusicBrainz escribe tu correo completo.")
+                    return
+                guardar_claves(claves)
+                cuadro.destroy()
+
+            ctk.CTkButton(cuadro, text="Guardar", height=36, command=guardar
+                          ).grid(row=100, column=0, columnspan=2, sticky="e",
+                                 padx=20, pady=18)
+            cuadro.wait_visibility()
+            cuadro.grab_set()
+
         # -------------------------------------------------------- trabajo
 
         def _activar(self, trabajando):
             normal = "disabled" if trabajando else "normal"
-            for boton in (self.b_anadir, self.b_arreglar, self.b_revisar,
-                          *self.de_lista):
+            for boton in (self.b_anadir, self.b_fuentes, self.b_arreglar,
+                          self.b_revisar, *self.de_lista):
                 boton.configure(state=normal)
             self.b_detener.configure(
                 state="normal" if trabajando else "disabled",
