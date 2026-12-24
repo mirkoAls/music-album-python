@@ -9,6 +9,7 @@ venv/
 Configuracion*.txt
 .env
 *.md
+!README.md
 cache/
 backups/
 logs/
