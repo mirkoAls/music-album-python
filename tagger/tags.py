@@ -9,6 +9,8 @@ from pathlib import Path
 from mutagen import File as MutagenFile
 from mutagen import MutagenError
 
+from .rutas import sin_pisar
+
 FIELDS = ("title", "artist", "album", "albumartist", "genre", "date", "tracknumber")
 
 SUPPORTED_EXTENSIONS = {".mp3", ".flac", ".m4a", ".mp4", ".ogg", ".opus", ".wav"}
@@ -238,7 +240,8 @@ class Backup:
             return None
         self.dir.mkdir(parents=True, exist_ok=True)
         if self.path is None:
-            self.path = self.dir / ("tags-backup-%s.json" % self.stamp)
+            self.path = sin_pisar(
+                self.dir / ("tags-backup-%s.json" % self.stamp))
         payload = {"created": self.stamp, "count": len(self.entries),
                    "tags": self.entries}
         tmp = self.path.with_suffix(".tmp")

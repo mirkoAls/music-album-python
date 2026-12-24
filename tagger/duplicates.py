@@ -12,6 +12,7 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
+from .rutas import sin_pisar
 from .tags import read_audio_info, read_tags
 from .text import clean_pair, is_placeholder, norm
 
@@ -162,7 +163,7 @@ def move_duplicates(groups, root, log_dir):
         log_dir = Path(log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        log_path = log_dir / ("movidos-%s.json" % stamp)
+        log_path = sin_pisar(log_dir / ("movidos-%s.json" % stamp))
         with open(log_path, "w", encoding="utf-8") as handle:
             json.dump({"created": stamp, "kind": "move", "moves": moves},
                       handle, ensure_ascii=False, indent=1)

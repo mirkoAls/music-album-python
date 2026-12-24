@@ -11,6 +11,7 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
+from .rutas import sin_pisar
 from .text import strip_noise, strip_video_id
 
 EMOJI_RE = re.compile(
@@ -111,7 +112,7 @@ def apply_renames(planned, log_dir, on_rename=None):
         log_dir = Path(log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        log_path = log_dir / ("renombrados-%s.json" % stamp)
+        log_path = sin_pisar(log_dir / ("renombrados-%s.json" % stamp))
         with open(log_path, "w", encoding="utf-8") as handle:
             json.dump({"created": stamp, "kind": "rename", "moves": done},
                       handle, ensure_ascii=False, indent=1)

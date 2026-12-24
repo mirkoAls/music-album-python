@@ -79,7 +79,7 @@ Un álbum que ya estaba puesto solo se cambia cuando las fuentes coinciden o la 
 
 ## Deshacer
 
-Se deshace en este orden, del último cambio al primero. Usa los archivos de la pasada que quieras revertir, que llevan la fecha en el nombre. Si hay varias copias de etiquetas de la misma pasada, empieza por la más reciente.
+Se deshace en este orden, del último cambio al primero. Usa los archivos de la pasada que quieras revertir, que llevan la fecha en el nombre. Si hay varias copias de etiquetas de la misma pasada, restáuralas todas, de la más reciente a la más antigua. Cuando dos llevan la misma hora, la que termina en `-2` es la más reciente.
 
 ```powershell
 # 1. Portadas
@@ -91,8 +91,6 @@ Se deshace en este orden, del último cambio al primero. Usa los archivos de la 
 # 3. Nombres de archivo
 .venv\Scripts\python main.py deshacer logs\renombrados\renombrados-FECHA.json
 ```
-
-**Limitación conocida:** en carpetas con muy pocas canciones, dos pasos pueden guardar su copia en el mismo segundo y la segunda reemplaza a la primera. Entonces no se recupera el artista original de algunas canciones. Si quieres poder volver exactamente al punto de partida, copia antes la carpeta.
 
 ## Para desarrolladores
 

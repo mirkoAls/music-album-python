@@ -47,7 +47,7 @@ from tagger.text import collapse, main_artist, norm as norm_texto
 from tagger.providers import Providers
 from tagger.renaming import apply_renames, plan_renames, undo
 from tagger.report import Report, setup_console
-from tagger.rutas import carpeta_del_programa
+from tagger.rutas import carpeta_del_programa, sin_pisar
 from tagger.tags import (Backup, FIELDS, downgrade_to_v23, embed_cover,
                          id3_version, read_audio_info, read_tags, remove_cover,
                          restore, scan_library, write_tags)
@@ -172,7 +172,7 @@ def write_log(kind, payload):
     carpeta = LOG_DIR / kind
     carpeta.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    log_path = carpeta / ("%s-%s.json" % (kind, stamp))
+    log_path = sin_pisar(carpeta / ("%s-%s.json" % (kind, stamp)))
     body = {"created": stamp, "kind": kind}
     body.update(payload)
     with open(log_path, "w", encoding="utf-8") as handle:
