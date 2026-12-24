@@ -58,6 +58,7 @@ class LastfmClient:
         self.requests = 0
         self.cache_hits = 0
         self.errors = 0
+        self.rechazo = ""
         self._last = 0.0
         if self.path.exists():
             try:
@@ -123,6 +124,12 @@ class LastfmClient:
                     return None
                 time.sleep(2 ** (attempt + 1))
                 continue
+            if response.status_code == 403:
+                # Clave rechazada: insistir no lo arregla y costaba seis
+                # segundos por consulta. Se vuelve a probar en la proxima pasada.
+                self.errors += 1
+                self.rechazo = self._motivo(response)
+                return None
             if not response.ok:
                 if attempt == self.max_retries - 1:
                     self.errors += 1
@@ -142,6 +149,13 @@ class LastfmClient:
                 continue
             return payload
         return None
+
+    @staticmethod
+    def _motivo(response):
+        try:
+            return str(response.json()["message"])
+        except (ValueError, KeyError, TypeError):
+            return "HTTP 403"
 
     @staticmethod
     def _best_image(images):
@@ -168,6 +182,9 @@ class LastfmClient:
             if isinstance(cached, dict) and MISS in cached:
                 return None
             return cached
+
+        if self.rechazo:
+            return None
 
         payload = self._call("track.getInfo", artist=artist or "", track=title,
                              autocorrect=1)

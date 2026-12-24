@@ -73,6 +73,7 @@ class AcoustIDClient:
             process = subprocess.run(
                 [self.executable, "-json", str(path.resolve())],
                 capture_output=True, timeout=60, check=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             data = json.loads(process.stdout)
             duration = round(float(data["duration"]))
